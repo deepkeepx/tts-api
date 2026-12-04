@@ -10,8 +10,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Install CPU build of torch last, overriding whatever requirements.txt pulled in
-RUN pip install --no-cache-dir --force-reinstall --no-deps torch==2.6.0+cpu \
-    -f https://download.pytorch.org/whl/cpu
+# Use the official PyTorch CPU index; version is 2.6.0 (no +cpu local suffix)
+RUN pip install --no-cache-dir --force-reinstall --no-deps torch==2.6.0 \
+    --index-url https://download.pytorch.org/whl/cpu
 
 # Pre-install spacy model
 RUN pip install --no-cache-dir spacy && \
@@ -40,16 +41,17 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # 2. Install the target-device torch build last, overriding whatever was pulled in
-#    GPU uses cu118: covers Pascal (1060, CC6.1) and Turing (1660, CC7.5)
+#    GPU uses the cu118 index: covers Pascal (1060, CC6.1) and Turing (1660, CC7.5)
+#    Version is 2.6.0 (no +cu118/+cpu local suffix; index determines the build)
 ARG TARGET_DEVICE=cpu
 RUN if [ "$TARGET_DEVICE" = "gpu" ]; then \
-        echo ">>> Installing torch==2.6.0+cu118" && \
-        pip install --no-cache-dir --force-reinstall --no-deps torch==2.6.0+cu118 \
-            -f https://download.pytorch.org/whl/cu118 ; \
+        echo ">>> Installing torch 2.6.0 (CUDA 11.8 build)" && \
+        pip install --no-cache-dir --force-reinstall --no-deps torch==2.6.0 \
+            --index-url https://download.pytorch.org/whl/cu118 ; \
     else \
-        echo ">>> Installing torch==2.6.0+cpu" && \
-        pip install --no-cache-dir --force-reinstall --no-deps torch==2.6.0+cpu \
-            -f https://download.pytorch.org/whl/cpu ; \
+        echo ">>> Installing torch 2.6.0 (CPU build)" && \
+        pip install --no-cache-dir --force-reinstall --no-deps torch==2.6.0 \
+            --index-url https://download.pytorch.org/whl/cpu ; \
     fi
 
 # 3. Build-time version check (visible directly in build logs)
