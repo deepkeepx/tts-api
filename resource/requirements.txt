@@ -6,3 +6,5 @@ misaki[zh]>=0.9.4,<0.10.0
 soundfile>=0.12.1
 numpy>=1.24.0
 ordered-set
+opentelemetry-api<1.46
+opentelemetry-sdk<1.46

@@ -54,7 +54,6 @@ RUN if [ "$TARGET_DEVICE" = "gpu" ]; then \
 
 # 3. Build-time version check (non-fatal: print error but do not break the build)
 RUN python -c "import torch; print('TORCH =', torch.__version__, 'CUDA =', torch.cuda.is_available())" \
-
     || echo ">>> torch import check failed (see logs above), continuing build"
 
 # 4. Pre-install spacy model
