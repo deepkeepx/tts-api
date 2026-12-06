@@ -6,38 +6,55 @@ from typing import Optional, Tuple
 import numpy as np
 import soundfile as sf
 import torch
+import huggingface_hub
+from huggingface_hub import hf_hub_download
 from kokoro import KPipeline
 
 # 强制 HuggingFace 离线模式
 os.environ["HF_HUB_OFFLINE"] = "1"
 
-class KokoroTTSEngine:
-    """
-    Wrapper for the Kokoro KPipeline.
-    Supports lazy loading and automatic device detection (CPU/GPU).
-    """
+# ==========================================
+# 核心补丁：劫持 hf_hub_download
+# 因为 kokoro 0.9.4 不支持直接传 local_dir，我们用它来强制读取本地文件
+# ==========================================
+LOCAL_MODEL_DIR = "/app/models/Kokoro-82M"
 
+_original_hf_hub_download = huggingface_hub.hf_hub_download
+
+def patched_hf_hub_download(*args, **kwargs):
+    repo_id = kwargs.get('repo_id') or (args[0] if args else '')
+    if repo_id == 'hexgrad/Kokoro-82M':
+        filename = kwargs.get('filename') or (args[1] if len(args) > 1 else '')
+        local_file = os.path.join(LOCAL_MODEL_DIR, filename)
+        if os.path.exists(local_file):
+            print(f"[Patch] Successfully loaded {filename} from local disk.")
+            return local_file
+        else:
+            print(f"[Patch] Warning: {filename} not found in {LOCAL_MODEL_DIR}")
+            
+    return _original_hf_hub_download(*args, **kwargs)
+
+# 应用补丁
+huggingface_hub.hf_hub_download = patched_hf_hub_download
+# ==========================================
+
+class KokoroTTSEngine:
     def __init__(self):
         self._pipelines: dict[str, KPipeline] = {}
         self._lock = threading.Lock()
-        # Automatically detect if CUDA (GPU) is available
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        
-        # 核心修改：指定镜像内本地模型的绝对路径
-        self.local_model_path = "/app/models/Kokoro-82M"
 
     def _get_pipeline(self, lang_code: str) -> KPipeline:
         if lang_code not in self._pipelines:
             with self._lock:
                 if lang_code not in self._pipelines:
-                    # 核心修改：传入 repo_id 为本地绝对路径，绕过所有网络请求和缓存查找
                     self._pipelines[lang_code] = KPipeline(
-                        lang_code=lang_code, 
-                        device=self.device,
-                        repo_id=self.local_model_path
+                        lang_code=lang_code,
+                        device=self.device
+                        # 注意：这里千万不要写 local_dir
                     )
         return self._pipelines[lang_code]
-
+	
     @staticmethod
     def _infer_lang_code(voice: str) -> str:
         prefix_map = {
