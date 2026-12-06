@@ -7,7 +7,7 @@
 # ==========================================
 # Docker & Project Config
 # ==========================================
-# 防止把 Dockerfile 自身和 compose 文件打进镜像
+# Exclude Dockerfile and compose files from the build context
 Dockerfile
 .dockerignore
 docker-compose.yml
@@ -26,16 +26,17 @@ env/
 .ipynb_checkpoints/
 
 # ==========================================
-# 极其重要：大文件与本地测试残留
+# Critical: Large Files & Local Test Artifacts
 # ==========================================
-# 忽略本地生成的音频文件（不需要打进镜像）
+# Ignore locally generated audio files (not needed in the image)
 data/
 *.wav
 *.flac
 *.mp3
 
-# 忽略本地的模型文件（因为我们是在云端或构建时自动下载）
-# 如果你本地有 models 文件夹，千万不能打进去，否则构建会卡死！
+# Ignore local model files (models are downloaded during build via Stage 1)
+# If a local models/ folder exists, it must NOT be included in the build context,
+# otherwise the image build will stall or bloat.
 models/
 
 # ==========================================
