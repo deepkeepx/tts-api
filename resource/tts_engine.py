@@ -1,44 +1,64 @@
-import io
 import os
+import sys
 import threading
 from typing import Optional, Tuple
 
 import numpy as np
 import soundfile as sf
 import torch
+
+# 1. 强制离线模式
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["TRANSFORMERS_OFFLINE"] = "1"
+
+# 2. 必须在导入 kokoro 之前，先劫持 huggingface_hub
 import huggingface_hub
 from huggingface_hub import hf_hub_download
-from kokoro import KPipeline
 
-# 强制 HuggingFace 离线模式
-os.environ["HF_HUB_OFFLINE"] = "1"
-
-# ==========================================
-# 核心补丁：劫持 hf_hub_download
-# 因为 kokoro 0.9.4 不支持直接传 local_dir，我们用它来强制读取本地文件
-# ==========================================
 LOCAL_MODEL_DIR = "/app/models/Kokoro-82M"
-
 _original_hf_hub_download = huggingface_hub.hf_hub_download
 
 def patched_hf_hub_download(*args, **kwargs):
-    repo_id = kwargs.get('repo_id') or (args[0] if args else '')
-    if repo_id == 'hexgrad/Kokoro-82M':
-        filename = kwargs.get('filename') or (args[1] if len(args) > 1 else '')
+    filename = kwargs.get('filename') or (args[1] if len(args) > 1 else '')
+    if filename:
+        # 尝试直接拼接路径
         local_file = os.path.join(LOCAL_MODEL_DIR, filename)
         if os.path.exists(local_file):
-            print(f"[Patch] Successfully loaded {filename} from local disk.")
+            print(f"[Patch Success] Loaded {filename} from local disk.")
             return local_file
-        else:
-            print(f"[Patch] Warning: {filename} not found in {LOCAL_MODEL_DIR}")
-            
+        
+        # 如果找不到，暴力遍历整个本地模型文件夹搜索同名文件
+        base_name = os.path.basename(filename)
+        for root, dirs, files in os.walk(LOCAL_MODEL_DIR):
+            if base_name in files:
+                found_path = os.path.join(root, base_name)
+                print(f"[Patch Success] Found {filename} at {found_path}")
+                return found_path
+                
     return _original_hf_hub_download(*args, **kwargs)
 
-# 应用补丁
+# 替换全局的下载函数
 huggingface_hub.hf_hub_download = patched_hf_hub_download
+
+# 遍历并替换掉 sys.modules 里所有已经被导入的 huggingface_hub 相关的引用
+for module_name, module in list(sys.modules.items()):
+    if module_name.startswith('huggingface_hub'):
+        if hasattr(module, 'hf_hub_download'):
+            module.hf_hub_download = patched_hf_hub_download
+
+# 3. 此时再导入 kokoro！这样 kokoro 内部使用的就是被我们替换过的函数了
+from kokoro import KPipeline
+import kokoro
+
+print(">>> HuggingFace Offline Patch applied successfully!")
 # ==========================================
 
 class KokoroTTSEngine:
+    """
+    Wrapper for the Kokoro KPipeline.
+    Supports lazy loading and automatic device detection (CPU/GPU).
+    """
+
     def __init__(self):
         self._pipelines: dict[str, KPipeline] = {}
         self._lock = threading.Lock()
@@ -48,10 +68,10 @@ class KokoroTTSEngine:
         if lang_code not in self._pipelines:
             with self._lock:
                 if lang_code not in self._pipelines:
+                    # 不再传 local_dir，因为劫持函数会处理路径
                     self._pipelines[lang_code] = KPipeline(
                         lang_code=lang_code,
                         device=self.device
-                        # 注意：这里千万不要写 local_dir
                     )
         return self._pipelines[lang_code]
 	
