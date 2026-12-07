@@ -65,6 +65,7 @@ class KokoroTTSEngine:
                         lang_code=lang_code,
                         repo_id="hexgrad/Kokoro-82M",
                         model=self._kmodel,
+						device=self.device,
                     )
                     pipeline.voices.update(self._voicepacks)
                     self._pipelines[lang_code] = pipeline
