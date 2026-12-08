@@ -47,5 +47,6 @@ jobs:
           push: true
           tags: |
             deepkeepx/tts-api:${{ github.ref_name }}-${{ matrix.tag_suffix }}
+            deepkeepx/tts-api:latest-${{ matrix.tag_suffix }}
           cache-from: type=gha,scope=${{ matrix.device }}
           cache-to: type=gha,mode=max,scope=${{ matrix.device }}
