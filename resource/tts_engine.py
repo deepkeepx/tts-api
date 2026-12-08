@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import sys
 import threading
 from typing import Optional, Tuple
 
@@ -11,12 +12,33 @@ import torch
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
-from kokoro import KModel, KPipeline
+import huggingface_hub
+from huggingface_hub import hf_hub_download
 
 LOCAL_MODEL_DIR = os.environ.get("KOKORO_MODEL_DIR", "/app/models/Kokoro-82M")
-CONFIG_PATH = os.path.join(LOCAL_MODEL_DIR, "config.json")
-WEIGHTS_PATH = os.path.join(LOCAL_MODEL_DIR, "kokoro-v1_0.pth")
-VOICES_DIR = os.path.join(LOCAL_MODEL_DIR, "voices")
+_original_hf_hub_download = huggingface_hub.hf_hub_download
+
+def patched_hf_hub_download(*args, **kwargs):
+    filename = kwargs.get('filename') or (args[1] if len(args) > 1 else '')
+    if filename:
+        local_file = os.path.join(LOCAL_MODEL_DIR, filename)
+        if os.path.exists(local_file):
+            return local_file
+        
+        base_name = os.path.basename(filename)
+        for root, dirs, files in os.walk(LOCAL_MODEL_DIR):
+            if base_name in files:
+                return os.path.join(root, base_name)
+                
+    return _original_hf_hub_download(*args, **kwargs)
+
+huggingface_hub.hf_hub_download = patched_hf_hub_download
+for module_name, module in list(sys.modules.items()):
+    if module_name.startswith('huggingface_hub'):
+        if hasattr(module, 'hf_hub_download'):
+            module.hf_hub_download = patched_hf_hub_download
+
+from kokoro import KModel, KPipeline
 
 
 class KokoroTTSEngine:
@@ -25,37 +47,35 @@ class KokoroTTSEngine:
         self._lock = threading.Lock()
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
 
-        for path, name in [(CONFIG_PATH, "config.json"), (WEIGHTS_PATH, "kokoro-v1_0.pth")]:
-            if not os.path.isfile(path):
-                raise FileNotFoundError(
-                    f"Local model file missing: {name} not found at {path}"
-                )
+        config_path = os.path.join(LOCAL_MODEL_DIR, "config.json")
+        weights_path = os.path.join(LOCAL_MODEL_DIR, "kokoro-v1_0.pth")
+        voices_dir = os.path.join(LOCAL_MODEL_DIR, "voices")
 
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+        if not os.path.isfile(config_path) or not os.path.isfile(weights_path):
+            raise FileNotFoundError(f"The model file is missing. Please check {LOCAL_MODEL_DIR}")
+
+        with open(config_path, "r", encoding="utf-8") as f:
             config = json.load(f)
 
-        print(f"[Kokoro] Loading KModel from local path: {LOCAL_MODEL_DIR}  device={self.device}")
         self._kmodel = KModel(
             repo_id="hexgrad/Kokoro-82M",
             config=config,
-            model=WEIGHTS_PATH,
+            model=weights_path,
         ).to(self.device).eval()
 
         self._voicepacks: dict[str, torch.Tensor] = {}
-        if os.path.isdir(VOICES_DIR):
-            for fname in sorted(os.listdir(VOICES_DIR)):
-                if not fname.endswith(".pt"):
-                    continue
-                name = fname[:-3]
-                try:
-                    self._voicepacks[name] = torch.load(
-                        os.path.join(VOICES_DIR, fname),
-                        map_location=self.device,
-                        weights_only=True,
-                    )
-                except Exception as e:
-                    print(f"[Kokoro] Failed to load voice '{fname}': {e}")
-        print(f"[Kokoro] Preloaded {len(self._voicepacks)} local voices")
+        if os.path.isdir(voices_dir):
+            for fname in sorted(os.listdir(voices_dir)):
+                if fname.endswith(".pt"):
+                    name = fname[:-3]
+                    try:
+                        self._voicepacks[name] = torch.load(
+                            os.path.join(voices_dir, fname),
+                            map_location=self.device,
+                            weights_only=True,
+                        )
+                    except Exception:
+                        pass
 
     def _get_pipeline(self, lang_code: str) -> KPipeline:
         if lang_code not in self._pipelines:
@@ -65,7 +85,7 @@ class KokoroTTSEngine:
                         lang_code=lang_code,
                         repo_id="hexgrad/Kokoro-82M",
                         model=self._kmodel,
-						device=self.device,
+                        device=self.device,
                     )
                     pipeline.voices.update(self._voicepacks)
                     self._pipelines[lang_code] = pipeline
@@ -81,9 +101,7 @@ class KokoroTTSEngine:
         }
         prefix = voice[:2] if len(voice) >= 2 else ""
         if prefix not in prefix_map:
-            raise ValueError(
-                f"Cannot infer language from voice='{voice}'. Please provide lang_code explicitly."
-            )
+            raise ValueError(f"Unknown voice prefix: {voice}")
         return prefix_map[prefix]
 
     def synthesize(
@@ -102,13 +120,14 @@ class KokoroTTSEngine:
 
         segments: list[np.ndarray] = []
         sample_rate = 24000
-        for _, _, audio in pipeline(text, voice=voice_input, speed=speed):
+        
+        for _, _, audio in pipeline(text, voice=voice_input, speed=speed, split_pattern=None):
             if isinstance(audio, torch.Tensor):
                 audio = audio.detach().cpu().numpy()
             segments.append(audio)
 
         if not segments:
-            raise RuntimeError("Kokoro generated no audio segments.")
+            raise RuntimeError("No audio data has been generated.")
 
         waveform = np.concatenate(segments)
         buffer = io.BytesIO()
