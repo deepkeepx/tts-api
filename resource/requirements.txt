@@ -1,8 +1,12 @@
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 pydantic>=2.0
-kokoro>=0.9.4,<0.10.0
-misaki[zh]>=0.9.4,<0.10.0
+kokoro==0.9.4
+misaki[zh]==0.9.4
+transformers==5.27.0
+numpy==1.26.4
+curated-transformers==0.1.1
+spacy-curated-transformers==0.3.1
 ordered-set
 opentelemetry-api<1.46
 opentelemetry-sdk<1.46

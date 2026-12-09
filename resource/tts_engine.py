@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import sys
 import threading
 from typing import Optional, Tuple
@@ -9,9 +10,11 @@ import numpy as np
 import soundfile as sf
 import torch
 
+# 1. Force offline mode
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
+# 2. Monkey patch: intercept all network requests
 import huggingface_hub
 from huggingface_hub import hf_hub_download
 
@@ -38,6 +41,7 @@ for module_name, module in list(sys.modules.items()):
         if hasattr(module, 'hf_hub_download'):
             module.hf_hub_download = patched_hf_hub_download
 
+# 3. Import Kokoro
 from kokoro import KModel, KPipeline
 
 
@@ -52,7 +56,7 @@ class KokoroTTSEngine:
         voices_dir = os.path.join(LOCAL_MODEL_DIR, "voices")
 
         if not os.path.isfile(config_path) or not os.path.isfile(weights_path):
-            raise FileNotFoundError(f"The model file is missing. Please check {LOCAL_MODEL_DIR}")
+            raise FileNotFoundError(f"Model file is missing. Please check {LOCAL_MODEL_DIR}")
 
         with open(config_path, "r", encoding="utf-8") as f:
             config = json.load(f)
@@ -74,8 +78,8 @@ class KokoroTTSEngine:
                             map_location=self.device,
                             weights_only=True,
                         )
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        print(f"[Kokoro Warning] Failed to load voice '{fname}': {e}")
 
     def _get_pipeline(self, lang_code: str) -> KPipeline:
         if lang_code not in self._pipelines:
@@ -120,14 +124,26 @@ class KokoroTTSEngine:
 
         segments: list[np.ndarray] = []
         sample_rate = 24000
-        
-        for _, _, audio in pipeline(text, voice=voice_input, speed=speed, split_pattern=None):
-            if isinstance(audio, torch.Tensor):
-                audio = audio.detach().cpu().numpy()
-            segments.append(audio)
+
+        # Core defense: split text by punctuation at the code level to avoid split_with_sizes bug
+        sentences = [s.strip() for s in re.split(r'(?<=[.!?。！？])\s*', text) if s.strip()]
+        if not sentences:
+            sentences = [text]
+
+        for sentence in sentences:
+            try:
+                # Pass split_pattern=None for each sentence to ensure single sentence processing
+                for _, _, audio in pipeline(sentence, voice=voice_input, speed=speed, split_pattern=None):
+                    if isinstance(audio, torch.Tensor):
+                        audio = audio.detach().cpu().numpy()
+                    segments.append(audio)
+            except Exception as e:
+                # Log the error and skip the sentence to prevent total failure
+                print(f"[Kokoro Warning] Failed to synthesize sentence: '{sentence[:30]}...' - Error: {e}")
+                continue
 
         if not segments:
-            raise RuntimeError("No audio data has been generated.")
+            raise RuntimeError("Failed to generate audio for all sentences.")
 
         waveform = np.concatenate(segments)
         buffer = io.BytesIO()

@@ -19,13 +19,12 @@ from huggingface_hub import snapshot_download; \
 snapshot_download(repo_id='hexgrad/Kokoro-82M', local_dir='/app/models/Kokoro-82M')" && \
     chown -R appuser:appuser /app/models
 
-# 4. Download and install the spaCy model directly from GitHub
-RUN pip install --no-cache-dir spacy && \
-    pip install --no-cache-dir https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl
-
-# 5. Install business dependencies
+# 4. Install business dependencies (Use Tsinghua mirror for faster local builds)
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt spacy
+
+# 5. Download and install the spaCy model directly from GitHub
+RUN pip install --no-cache-dir https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl
 
 # 6. Copy business code and assign permissions to appuser
 COPY --chown=appuser:appuser . .
